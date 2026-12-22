@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "llm-authz-testbed"
+type: software
+authors:
+  - family-names: Kaur
+    given-names: Inderpreet
+    orcid: "https://orcid.org/0000-0003-3050-5205"
+repository-code: "https://github.com/Inderpreet-kaur-20/llm-authz-testbed"
+license: MIT
+version: 0.1.0
+date-released: 2026-12-22
+keywords:
+  - cybersecurity
+  - access control
+  - LLM security
+  - prompt injection
+  - data leakage

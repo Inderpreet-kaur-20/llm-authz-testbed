@@ -1,0 +1,26 @@
+[project]
+name = "llm-authz-testbed"
+version = "0.1.0"
+description = "Test-bed for access-control and data-exposure failures in LLM-integrated business applications"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Inderpreet Kaur" }]
+dependencies = ["pyyaml>=6.0"]
+
+[project.optional-dependencies]
+llm = ["anthropic>=0.40"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+authz-testbed = "authz_testbed.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["authz_testbed*"]
+
+[tool.setuptools.package-data]
+authz_testbed = ["cases/*.yaml"]
