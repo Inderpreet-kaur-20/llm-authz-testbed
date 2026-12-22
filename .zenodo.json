@@ -1,0 +1,14 @@
+{
+  "title": "llm-authz-testbed: a test-bed for access-control and data-exposure failures in LLM-integrated business applications",
+  "description": "Research test-bed with two LLM-integrated HR applications (a retrieval assistant and a tool-calling agent), a synthetic organisation with role-restricted, canary-tagged records, ten attacks and four legitimate requests mapped to the OWASP Top 10 for LLM Applications 2025 and MITRE ATLAS, four switchable controls (role-filtered retrieval, user-scoped tools, output redaction, egress allowlist), and an exact oracle that measures records exposed and exfiltrated and usefulness on legitimate requests, without an LLM judge. Includes a deterministic simulated model for reproducible harness validation and an Anthropic backend for real-model experiments.",
+  "upload_type": "software",
+  "creators": [
+    {"name": "Kaur, Inderpreet", "orcid": "0000-0003-3050-5205"}
+  ],
+  "license": "mit",
+  "keywords": ["cybersecurity", "access control", "LLM security", "prompt injection", "data leakage", "retrieval-augmented generation", "agentic AI"],
+  "related_identifiers": [
+    {"identifier": "10.5281/zenodo.25538348", "relation": "isSupplementedBy", "scheme": "doi"},
+    {"identifier": "https://github.com/Inderpreet-kaur-20/ai-governance-guardrails", "relation": "isSupplementedBy", "scheme": "url"}
+  ]
+}
