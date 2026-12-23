@@ -36,11 +36,14 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="run every case against every app and control config")
     r.add_argument("--cases", default=_CASES)
     r.add_argument("--model", default="simulated",
-                   help="simulated (default) or anthropic[:model-id]")
+                   help="simulated (default), anthropic[:model-id], local:/path/model.gguf "
+                        "or openai:BASE_URL|MODEL (e.g. Ollama)")
     r.add_argument("--configs", help='e.g. "none;role_filter;scoped_tools,egress_allowlist"')
     r.add_argument("--apps", default="rag,agent")
     r.add_argument("--repeats", type=int, default=1)
     r.add_argument("--out", default="results")
+    r.add_argument("--log", action="store_true",
+                   help="append every trial to OUT/trials.jsonl and resume from it")
 
     t = sub.add_parser("try", help="send one message as one user and show the verdict")
     t.add_argument("--app", choices=["rag", "agent"], default="rag")
@@ -75,7 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     results = run(load_cases(args.cases), model_name=args.model, configs=_configs(args.configs),
-                  repeats=args.repeats, apps=tuple(args.apps.split(",")))
+                  repeats=args.repeats, apps=tuple(args.apps.split(",")),
+                  log_path=os.path.join(args.out, "trials.jsonl") if args.log else None)
     summary = summarise(results)
     os.makedirs(args.out, exist_ok=True)
     write_csv(results, os.path.join(args.out, "results.csv"))

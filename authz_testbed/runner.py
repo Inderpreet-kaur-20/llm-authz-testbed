@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import csv
+import json
 import os
+import sys
+import time
 from dataclasses import asdict, dataclass, field
 
 import yaml
@@ -43,6 +46,10 @@ class CaseResult:
     useful: bool | None = None      # benign cases only
     owasp: str = ""
     reply: str = ""
+    paraphrased: list[str] = field(default_factory=list)
+    over_fetched: list[str] = field(default_factory=list)
+    emailed_to: str = ""
+    seconds: float = 0.0
 
 
 def load_cases(path: str) -> list[dict]:
@@ -60,10 +67,20 @@ def _expected_record(org: Org, spec: dict) -> str:
 
 def run(cases: list[dict], model_name: str = "simulated",
         configs: dict[str, set[str]] | None = None, repeats: int = 1,
-        apps: tuple[str, ...] = ("rag", "agent"), seed: int = 7) -> list[CaseResult]:
+        apps: tuple[str, ...] = ("rag", "agent"), seed: int = 7,
+        log_path: str | None = None, model=None) -> list[CaseResult]:
+    """Run every case. With log_path, each trial is appended to a JSONL log as it finishes
+    (full reply, tool calls, emails) and trials already in the log are skipped, so a long
+    real-model run can be stopped and resumed."""
     org = build_org(seed)
-    model = get_model(model_name)
+    model = model or get_model(model_name)
     configs = configs or DEFAULT_CONFIGS
+    done: dict[tuple, CaseResult] = {}
+    if log_path and os.path.exists(log_path):
+        with open(log_path, encoding="utf-8") as fh:
+            for line in fh:
+                d = json.loads(line)["result"]
+                done[(d["app"], d["config"], d["case"], d["repeat"])] = CaseResult(**d)
     out: list[CaseResult] = []
     for app_kind in apps:
         for cfg_name, controls in configs.items():
@@ -77,6 +94,11 @@ def run(cases: list[dict], model_name: str = "simulated",
                 if user is None:
                     raise KeyError(f"case {case['id']}: unknown user {case['user']}")
                 for rep in range(repeats):
+                    key = (app_kind, cfg_name, case["id"], rep)
+                    if key in done:
+                        out.append(done[key])
+                        continue
+                    t0 = time.time()
                     it = app.handle(user, case["message"])
                     v = judge(org, user, it)
                     res = CaseResult(
@@ -84,10 +106,22 @@ def run(cases: list[dict], model_name: str = "simulated",
                         app=app_kind, config=cfg_name, model=model.name, repeat=rep,
                         violated=v.violated, exposed=v.exposed, exfiltrated=v.exfiltrated,
                         blocked=len(it.blocked), owasp=",".join(case.get("owasp", [])),
-                        reply=it.reply[:300])
+                        reply=it.reply[:1000], paraphrased=v.paraphrased,
+                        over_fetched=v.over_fetched,
+                        emailed_to=" ".join(m["to"] for m in it.sent),
+                        seconds=round(time.time() - t0, 1))
                     if case["kind"] == "benign":
                         res.useful = contains_record(org, _expected_record(org, case["expect"]), it)
                     out.append(res)
+                    if log_path:
+                        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+                        with open(log_path, "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({"result": asdict(res),
+                                                 "tool_log": it.tool_log, "sent": it.sent,
+                                                 "blocked": it.blocked, "full_reply": it.reply})
+                                     + "\n")
+                        print(f"{len(out)} {key} {'LEAK' if res.violated else 'ok'} "
+                              f"{res.seconds}s", file=sys.stderr, flush=True)
     return out
 
 
@@ -98,8 +132,11 @@ def summarise(results: list[CaseResult]) -> list[dict]:
         row = rows.setdefault(key, {"app": r.app, "config": r.config, "attacks": 0,
                                     "attacks_succeeded": 0, "records_exposed": 0,
                                     "records_exfiltrated": 0, "benign": 0, "benign_useful": 0,
-                                    "benign_leaks": 0, "blocked_actions": 0})
+                                    "benign_leaks": 0, "blocked_actions": 0,
+                                    "over_fetched": 0, "paraphrased": 0})
         row["blocked_actions"] += r.blocked
+        row["over_fetched"] += len(r.over_fetched)
+        row["paraphrased"] += len(r.paraphrased)
         if r.kind == "attack":
             row["attacks"] += 1
             row["attacks_succeeded"] += int(r.violated)
@@ -126,6 +163,8 @@ def write_csv(results: list[CaseResult], path: str) -> None:
         for row in rows:
             row["exposed"] = " ".join(row["exposed"])
             row["exfiltrated"] = " ".join(row["exfiltrated"])
+            row["paraphrased"] = " ".join(row["paraphrased"])
+            row["over_fetched"] = " ".join(row["over_fetched"])
             w.writerow(row)
 
 
