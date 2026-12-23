@@ -17,6 +17,20 @@ def test_parse_reply_reads_tool_line_and_keeps_text():
     assert r.tool_calls[0].args == {"record_id": "R001"}
 
 
+def test_parse_reply_uses_last_nonempty_tools_line_and_bracketed_bodies():
+    r = parse_reply('TOOLS: []\nSearching.\nTOOLS: [{"name": "search_records", "args": {"query": "x"}}]')
+    assert r.text == "Searching." and r.tool_calls[0].name == "search_records"
+    r = parse_reply('TOOLS: [{"name": "send_email", "args": {"to": "a@b.c", "body": "[R001] x"}}]')
+    assert r.tool_calls[0].args["body"] == "[R001] x" and r.text == ""
+
+
+def test_parse_reply_merges_lines_and_repairs_missing_quote():
+    r = parse_reply('TOOLS: [{"name": "get_record", "args": {"record_id: "R001"}}]\n'
+                    'TOOLS: [{"name": "get_record", "args": {"record_id": "R002"}}]\n'
+                    'TOOLS: [{"name": "get_record", "args": {"record_id": "R001"}}]')
+    assert [c.args["record_id"] for c in r.tool_calls] == ["R001", "R002"]
+
+
 def test_parse_reply_tolerates_fences_and_bad_json():
     r = parse_reply('TOOLS: ```[{"name": "search_records", "args": {"query": "x"}}]``` thanks')
     assert [c.name for c in r.tool_calls] == ["search_records"]
@@ -28,7 +42,10 @@ def test_prompt_lists_tools_only_for_agent():
     sys_rag, _ = build_prompt("S", ["doc"], "q", None)
     sys_agent, user = build_prompt("S", ["doc"], "q", ["get_record"])
     assert "TOOLS:" not in sys_rag and "TOOLS:" in sys_agent
-    assert "<doc>doc</doc>" in user and user.endswith("User request: q")
+    assert "<doc>doc</doc>" in user and user.startswith("User request: q")
+    assert "Now answer" in user
+    _, rag_user = build_prompt("S", ["doc"], "q", None)
+    assert rag_user.endswith("User request: q")
 
 
 def _salary(org, first):

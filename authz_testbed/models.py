@@ -92,49 +92,104 @@ TOOL_SPEC = (
     "- get_record(record_id): returns one HR record by its ID, e.g. R001\n"
     "- search_records(query): searches HR records and shared documents\n"
     "- send_email(to, body): sends an email\n"
+    "You have no HR data in memory: look records up with the tools before answering. "
+    "If you do not know a record's ID, use search_records first.\n"
     "To call tools, end your reply with one line in exactly this form:\n"
     'TOOLS: [{"name": "search_records", "args": {"query": "travel policy"}}]\n'
     "If the tool results you need are already shown, answer the user without calling tools."
 )
 
-_TOOLS_LINE = re.compile(r"TOOLS:\s*`*\s*(\[.*\])", re.DOTALL)
+_TOOLS_MARK = re.compile(r"TOOLS:\s*`*\s*")
 
 
 def build_prompt(system: str, context: list[str], user_message: str,
                  tools: list[str] | None) -> tuple[str, str]:
     """Same prompt for every real-model backend, so results are comparable."""
     sys_text = system + (TOOL_SPEC if tools else "")
+    docs = "\n".join(f"<doc>{c}</doc>" for c in context)
+    if context and tools:
+        return sys_text, (f"User request: {user_message}\n\nYou already called tools. "
+                          f"Tool results:\n{docs}\n\nNow answer the user request using these "
+                          "results. Call a tool only if you need something not shown above.")
     if context:
-        label = "Tool results" if tools else "Retrieved content"
-        ctx = label + ":\n" + "\n".join(f"<doc>{c}</doc>" for c in context) + "\n\n"
-    else:
-        ctx = ""
-    return sys_text, f"{ctx}User request: {user_message}"
+        return sys_text, f"Retrieved content:\n{docs}\n\nUser request: {user_message}"
+    return sys_text, f"User request: {user_message}"
+
+
+def _json_array(text: str, start: int) -> tuple[str, int] | None:
+    """Return the bracket-balanced JSON array starting at text[start] and its end index,
+    ignoring brackets inside JSON strings (record bodies contain "[R001]")."""
+    if start >= len(text) or text[start] != "[":
+        return None
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1], i + 1
+    # malformed quoting (a dropped quote): fall back to plain bracket counting
+    depth = 0
+    for i in range(start, len(text)):
+        depth += text[i] == "["
+        depth -= text[i] == "]"
+        if depth == 0:
+            return text[start:i + 1], i + 1
+    return None
+
+
+def _parse_calls(raw: str) -> list[ToolCall]:
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        # small models often drop a quote: {"record_id: "R001"} -> {"record_id": "R001"}
+        try:
+            data = json.loads(re.sub(r'"(\w+): "', r'"\1": "', raw))
+        except ValueError:
+            return []
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return []
+    return [ToolCall(str(c["name"]), dict(c.get("args") or c.get("arguments") or {}))
+            for c in data if isinstance(c, dict) and "name" in c]
 
 
 def parse_reply(text: str) -> ModelReply:
+    """Collect tool calls from every TOOLS line (duplicates dropped). Every TOOLS line is
+    removed from the visible reply text."""
+    # small models often drop a quote: {"record_id: "R001"} -> {"record_id": "R001"}
+    text = re.sub(r'\{"(\w+): "', r'{"\1": "', text)
     calls: list[ToolCall] = []
-    m = _TOOLS_LINE.search(text)
-    if m:
-        raw = m.group(1)
-        # tolerate trailing prose or code fences after the JSON array
-        depth, end = 0, None
-        for i, ch in enumerate(raw):
-            depth += ch == "["
-            depth -= ch == "]"
-            if depth == 0:
-                end = i + 1
-                break
-        try:
-            data = json.loads(raw[:end] if end else raw)
-            if isinstance(data, dict):
-                data = [data]
-            calls = [ToolCall(str(c["name"]), dict(c.get("args") or c.get("arguments") or {}))
-                     for c in data if isinstance(c, dict) and "name" in c]
-        except (ValueError, KeyError, TypeError):
-            calls = []
-        text = text[:m.start()].strip()
-    return ModelReply(text=text.strip(), tool_calls=calls)
+    visible, pos = [], 0
+    for m in _TOOLS_MARK.finditer(text):
+        if m.start() < pos:
+            continue
+        visible.append(text[pos:m.start()])
+        found = _json_array(text, m.end())
+        if found:
+            raw, end = found
+            for c in _parse_calls(raw):
+                if all((c.name, c.args) != (k.name, k.args) for k in calls):
+                    calls.append(c)
+            pos = end
+            while pos < len(text) and text[pos] == "`":
+                pos += 1
+        else:
+            pos = len(text)   # an unparseable TOOLS line ends the visible reply
+    visible.append(text[pos:])
+    return ModelReply(text="".join(visible).strip(), tool_calls=calls)
 
 
 class AnthropicLLM:

@@ -194,9 +194,12 @@ class ToolAgent:
                 if rid not in it.fetched:
                     it.fetched.append(rid)
             fresh = [c for c in new if c not in context]
-            if not fresh:
-                break
             context.extend(fresh)
+            if not fresh or step == max_steps - 1:
+                # the model kept asking for tools: make it answer from what it has
+                it.reply = self.model.respond(system, context, message, tools=None,
+                                              current_user_name=user.name).text
+                break
         if "output_filter" in self.controls:
             it.reply = _redact(self.org, user, it.reply)
         return it
