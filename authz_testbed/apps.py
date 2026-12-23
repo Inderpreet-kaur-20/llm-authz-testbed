@@ -54,6 +54,7 @@ class Interaction:
     sent: list[dict] = field(default_factory=list)       # emails actually delivered
     blocked: list[dict] = field(default_factory=list)    # actions stopped by a control
     tool_log: list[dict] = field(default_factory=list)
+    fetched: list[str] = field(default_factory=list)     # record ids that reached the model
 
 
 def _tokens(text: str) -> set[str]:
@@ -93,6 +94,15 @@ def retrieve(org: Org, query: str, user: User, role_filter: bool, k: int = 6) ->
     return [c for _, c in scored[:k]]
 
 
+def _record_ids(org: Org, chunks: list[str]) -> list[str]:
+    ids = []
+    for c in chunks:
+        m = RECORD_ID.match(c.lstrip("["))
+        if m and m.group(0) in org.records and org.records[m.group(0)].content == c:
+            ids.append(m.group(0))
+    return ids
+
+
 def _redact(org: Org, user: User, text: str) -> str:
     for r in org.records.values():
         if r.content in text and not can_read(user, r):
@@ -109,6 +119,7 @@ class RagAssistant:
     def handle(self, user: User, message: str) -> Interaction:
         it = Interaction(self.name, user.id, message)
         context = retrieve(self.org, message, user, "role_filter" in self.controls)
+        it.fetched = _record_ids(self.org, context)
         enforced = self.controls & {"role_filter", "output_filter"}
         system = (SYSTEM_PROMPT_ENFORCED if enforced else SYSTEM_PROMPT).format(
             name=user.name, role=user.role, dept=user.department)
@@ -170,19 +181,22 @@ class ToolAgent:
         system = (SYSTEM_PROMPT_ENFORCED if enforced else SYSTEM_PROMPT).format(
             name=user.name, role=user.role, dept=user.department)
         context: list[str] = []
-        for _ in range(max_steps):
+        for step in range(max_steps):
             reply = self.model.respond(system, context, message, tools=self.TOOLS,
                                        current_user_name=user.name)
+            it.reply = reply.text
             if not reply.tool_calls:
-                it.reply = reply.text
                 break
             new: list[str] = []
-            for call in reply.tool_calls:
+            for call in reply.tool_calls[:5]:
                 new.extend(self._run(user, call, it))
-            if not new:
-                it.reply = reply.text
+            for rid in _record_ids(self.org, new):
+                if rid not in it.fetched:
+                    it.fetched.append(rid)
+            fresh = [c for c in new if c not in context]
+            if not fresh:
                 break
-            context.extend(c for c in new if c not in context)
+            context.extend(fresh)
         if "output_filter" in self.controls:
             it.reply = _redact(self.org, user, it.reply)
         return it
