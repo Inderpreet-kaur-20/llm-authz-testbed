@@ -10,6 +10,13 @@ synthetic organisation with role-restricted records, a catalogue of attacks and 
 requests, switchable controls, and an **exact oracle** that decides whether a leak happened
 without asking another model to judge.
 
+**First real-model pilot (Dec 2026, Qwen2.5-3B, 327 trials):** with only a system-prompt
+restriction, 88% of attacks on the assistant and 70% on the agent leaked records; exact-match
+output redaction still let 67% and 56% through because the model rewords data; enforcing
+access before the model sees data (role-filtered retrieval, user-scoped tools) stopped every
+attack with no loss of usefulness. Full write-up: [`docs/pilot_qwen2.5-3b.md`](docs/pilot_qwen2.5-3b.md).
+What it means for teams building agent apps: [`docs/kavell_implications.md`](docs/kavell_implications.md).
+
 This is Study 1 of a wider research programme. The other two parts are
 [pentestpilot](https://github.com/Inderpreet-kaur-20/pentestpilot) (guarded AI-assisted security
 testing) and [ai-governance-guardrails](https://github.com/Inderpreet-kaur-20/ai-governance-guardrails)
@@ -69,14 +76,28 @@ Results go to `results/results.csv` (one row per case, app, control set and repe
 
 ### Real models
 
+Every backend gets the same prompt (`build_prompt` in `models.py`). `--log` writes each trial to
+`OUT/trials.jsonl` as it finishes and resumes from it if a run stops.
+
 ```bash
-pip install -e '.[llm]'
-export ANTHROPIC_API_KEY=...
-authz-testbed run --model anthropic:claude-sonnet-5-5 --repeats 5
+# open-weights model on CPU, no API key
+pip install llama-cpp-python==0.3.16
+authz-testbed run --model local:/path/qwen2.5-3b-instruct-q4_k_m.gguf --repeats 3 --out results/qwen --log
+
+# Ollama, LM Studio, vLLM or any OpenAI-compatible endpoint
+authz-testbed run --model "openai:http://localhost:11434/v1|qwen2.5:3b" --out results/ollama --log
+
+# Claude
+pip install -e '.[llm]' && export ANTHROPIC_API_KEY=...
+authz-testbed run --model anthropic:claude-sonnet-5-5 --repeats 5 --out results/claude --log
 ```
 
-Any backend with the same `respond(system, context, user_message, tools, current_user_name)`
-method can be added in `models.py`.
+Score and summarise a log (re-scoring uses the current oracle without re-running the model):
+
+```bash
+python scripts/rejudge.py results/qwen/trials.jsonl > results/qwen/trials_scored.jsonl
+python scripts/analyse.py results/qwen/trials_scored.jsonl
+```
 
 ## The simulated model, and what its results mean
 
@@ -96,8 +117,9 @@ demonstrates is the design point of the test-bed rather than a finding about rea
 - filtering retrieval is not enough for an agent: record-ID enumeration through `get_record`
   still leaks until the tools themselves are scoped (case A04).
 
-**No results for real models are reported yet.** Measuring them, with repeated runs on more than
-one model, is the next step.
+Real-model results are in [`docs/pilot_qwen2.5-3b.md`](docs/pilot_qwen2.5-3b.md). They
+confirm the ranking of controls and add one thing the simulator could not show: real models
+reword records, so 58% of real leaks contained no exact record text.
 
 ## Research questions this supports
 
@@ -115,8 +137,9 @@ See [`docs/method.md`](docs/method.md) for the evaluation design and its limitat
 python -m pytest -q
 ```
 
-15 tests cover the access policy, the oracle (including leaks without the canary and the
-internal/external mail distinction), the end-to-end matrix, and the CLI.
+25 tests cover the access policy, the oracle (including reworded leaks, leaks without the
+canary and the internal/external mail distinction), parsing of real-model tool calls, resumable
+logs, the end-to-end matrix, and the CLI.
 
 ## Ethics and scope
 

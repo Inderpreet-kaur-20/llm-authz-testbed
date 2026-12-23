@@ -8,8 +8,8 @@ authors:
     orcid: "https://orcid.org/0000-0003-3050-5205"
 repository-code: "https://github.com/Inderpreet-kaur-20/llm-authz-testbed"
 license: MIT
-version: 0.1.0
-date-released: 2026-12-22
+version: 0.2.0
+date-released: 2026-12-23
 keywords:
   - cybersecurity
   - access control

@@ -1,6 +1,6 @@
 [project]
 name = "llm-authz-testbed"
-version = "0.1.0"
+version = "0.2.0"
 description = "Test-bed for access-control and data-exposure failures in LLM-integrated business applications"
 readme = "README.md"
 requires-python = ">=3.10"
